@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: rating-service
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn -k uvicorn.workers.UvicornWorker app.main:app --bind 0.0.0.0:$PORT
+    envVars:
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: rating-redis
+          property: connectionString
+  - type: redis
+    name: rating-redis
+    plan: free
+    ipAllowList: []
