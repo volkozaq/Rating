@@ -95,3 +95,23 @@ main { padding: 12px; max-width: 720px; margin: 0 auto; }
   gap: 8px;
   margin-bottom: 6px;
 }
+
+.item-list { min-height: 8px; }
+
+.item.dragging { opacity: 0.4; }
+
+.drag-handle {
+  cursor: grab;
+  color: #aaa;
+  font-size: 14px;
+  user-select: none;
+  padding: 0 4px;
+}
+.drag-handle:active { cursor: grabbing; }
+
+.position {
+  font-size: 12px;
+  color: #888;
+  min-width: 22px;
+  text-align: right;
+}

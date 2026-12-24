@@ -20,7 +20,7 @@ async def ws_endpoint(ws: WebSocket):
             state = await storage.get_state()
             state = storage.apply_event(state, event)
             await storage.set_state(state)
-            await storage.publish_update(event)
-            await manager.broadcast(event)
+            # рассылаем всем полный снимок
+            await manager.broadcast({"type": "snapshot", "state": state})
     except WebSocketDisconnect:
         manager.disconnect(ws)
