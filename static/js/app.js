@@ -1,10 +1,10 @@
 let currentState = { categories: [], items: [] };
 
-// Локальное применение события — дублирует storage.apply_event,
+// Локальное применение события — дублирует логику storage.apply_event,
 // чтобы не ждать перерисовки с сервера.
 function applyLocal(event) {
   const t = event.type;
-  const cats = currentState.categories;
+  const cats = currentState.categories || (currentState.categories = []);
   currentState.items = currentState.items || [];
 
   if (t === "update_item") {
@@ -18,40 +18,79 @@ function applyLocal(event) {
       if (event.rating != null) it.rating = event.rating;
       if (event.note != null) it.note = event.note;
     }
+
   } else if (t === "add_category") {
-    cats.push({ id: event.id, name: event.name, collapsed: false, subcategories: [], items: [] });
+    cats.push({
+      id: event.id,
+      name: event.name,
+      collapsed: false,
+      subcategories: [],
+      items: [],
+    });
+
   } else if (t === "add_subcategory") {
     const cat = cats.find((c) => c.id === event.parent_id);
-    if (cat) cat.subcategories.push({ id: event.id, name: event.name, collapsed: false, items: [] });
+    if (cat) {
+      cat.subcategories = cat.subcategories || [];
+      cat.subcategories.push({
+        id: event.id,
+        name: event.name,
+        collapsed: false,
+        items: [],
+      });
+    } else {
+      console.warn("add_subcategory: category not found", event.parent_id);
+    }
+
   } else if (t === "add_item") {
     let lst = null;
-    if (event.parent_id == null) lst = currentState.items;
-    else {
-      for (const c of cats) {
-        if (c.id === event.parent_id) { lst = c.items; break; }
-        for (const s of c.subcategories || []) {
-          if (s.id === event.parent_id) { lst = s.items; break; }
+    if (event.parent_id == null) {
+      lst = currentState.items;
+    } else {
+      outer: for (const c of cats) {
+        if (c.id === event.parent_id) {
+          c.items = c.items || [];
+          lst = c.items;
+          break outer;
         }
-        if (lst) break;
+        for (const s of c.subcategories || []) {
+          if (s.id === event.parent_id) {
+            s.items = s.items || [];
+            lst = s.items;
+            break outer;
+          }
+        }
       }
     }
-    if (lst) lst.push({ id: event.id, name: event.name, rating: null, note: "" });
+    if (!lst) {
+      console.warn("add_item: container not found", event.parent_id);
+      return;
+    }
+    lst.push({
+      id: event.id,
+      name: event.name,
+      rating: null,
+      note: "",
+    });
+
   } else if (t === "rename") {
-    const find = (o) => o.id === event.target_id;
-    const c = cats.find(find);
-    if (c) { c.name = event.name; return; }
-    for (const cat of cats) {
-      const s = (cat.subcategories || []).find(find);
-      if (s) { s.name = event.name; return; }
-      const i1 = (cat.items || []).find(find);
-      if (i1) { i1.name = event.name; return; }
-      for (const sub of cat.subcategories || []) {
-        const i2 = (sub.items || []).find(find);
-        if (i2) { i2.name = event.name; return; }
+    const id = event.target_id;
+    for (const c of cats) {
+      if (c.id === id) { c.name = event.name; return; }
+      for (const s of c.subcategories || []) {
+        if (s.id === id) { s.name = event.name; return; }
+        for (const i of s.items || []) {
+          if (i.id === id) { i.name = event.name; return; }
+        }
+      }
+      for (const i of c.items || []) {
+        if (i.id === id) { i.name = event.name; return; }
       }
     }
-    const root = currentState.items.find(find);
-    if (root) root.name = event.name;
+    for (const i of currentState.items) {
+      if (i.id === id) { i.name = event.name; return; }
+    }
+
   } else if (t === "delete") {
     const id = event.target_id;
     currentState.categories = cats.filter((c) => c.id !== id);
@@ -63,18 +102,25 @@ function applyLocal(event) {
         s.items = (s.items || []).filter((i) => i.id !== id);
       });
     });
+
   } else if (t === "toggle") {
     const o = findAny(event.target_id);
     if (o) o.collapsed = !o.collapsed;
+
   } else if (t === "move") {
     moveLocal(event.target_id, event.direction, event.scope);
+
+  } else {
+    console.warn("unknown event type:", t, event);
   }
 }
 
 function findAny(id) {
-  for (const c of currentState.categories) {
+  for (const c of currentState.categories || []) {
     if (c.id === id) return c;
-    for (const s of c.subcategories || []) if (s.id === id) return s;
+    for (const s of c.subcategories || []) {
+      if (s.id === id) return s;
+    }
   }
   return null;
 }
@@ -91,17 +137,23 @@ function moveLocal(id, dir, scope) {
   if (scope === "category") {
     swap(currentState.categories, id, dir);
   } else if (scope === "subcategory") {
-    for (const c of currentState.categories) {
+    for (const c of currentState.categories || []) {
       if ((c.subcategories || []).some((s) => s.id === id)) {
         swap(c.subcategories, id, dir);
         return;
       }
     }
-  } else {
-    for (const c of currentState.categories) {
-      if ((c.items || []).some((i) => i.id === id)) { swap(c.items, id, dir); return; }
+  } else { // item
+    for (const c of currentState.categories || []) {
+      if ((c.items || []).some((i) => i.id === id)) {
+        swap(c.items, id, dir);
+        return;
+      }
       for (const s of c.subcategories || []) {
-        if ((s.items || []).some((i) => i.id === id)) { swap(s.items, id, dir); return; }
+        if ((s.items || []).some((i) => i.id === id)) {
+          swap(s.items, id, dir);
+          return;
+        }
       }
     }
     swap(currentState.items, id, dir);
@@ -109,13 +161,19 @@ function moveLocal(id, dir, scope) {
 }
 
 WS.on("snapshot", (state) => {
-  currentState = state && state.categories ? state : { categories: [], items: [] };
+  currentState = state && state.categories
+    ? state
+    : { categories: [], items: [] };
   currentState.items = currentState.items || [];
   UI.render(currentState);
 });
 
 WS.on("update", (event) => {
-  applyLocal(event);
+  try {
+    applyLocal(event);
+  } catch (err) {
+    console.error("applyLocal error:", err, event);
+  }
   UI.render(currentState);
 });
 
@@ -124,13 +182,22 @@ WS.on("status", UI.setStatus);
 document.getElementById("add-category").onclick = () => {
   const name = prompt("Название категории");
   if (!name) return;
-  WS.send({ type: "add_category", id: "cat-" + Math.random().toString(36).slice(2, 10), name });
+  WS.send({
+    type: "add_category",
+    id: "cat-" + Math.random().toString(36).slice(2, 10),
+    name,
+  });
 };
 
 document.getElementById("add-root-item").onclick = () => {
   const name = prompt("Название сущности");
   if (!name) return;
-  WS.send({ type: "add_item", id: "item-" + Math.random().toString(36).slice(2, 10), parent_id: null, name });
+  WS.send({
+    type: "add_item",
+    id: "item-" + Math.random().toString(36).slice(2, 10),
+    parent_id: null,
+    name,
+  });
 };
 
 WS.connect();

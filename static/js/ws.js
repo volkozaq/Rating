@@ -1,4 +1,3 @@
-// Простой WebSocket-клиент с автопереподключением
 const WS = (() => {
   let ws = null;
   let handlers = { snapshot: [], update: [], status: [] };
@@ -10,18 +9,24 @@ const WS = (() => {
     ws.onopen = () => emit("status", "online");
     ws.onclose = () => {
       emit("status", "offline");
-      setTimeout(connect, 2000); // переподключение через 2 с
+      setTimeout(connect, 2000);
     };
     ws.onerror = () => ws.close();
     ws.onmessage = (e) => {
       const msg = JSON.parse(e.data);
-      if (msg.type === "snapshot") emit("snapshot", msg.state);
-      else if (msg.type === "update") emit("update", msg);
+      if (msg.type === "snapshot") {
+        emit("snapshot", msg.state);
+      } else {
+        // любое событие кроме snapshot — это изменение состояния
+        emit("update", msg);
+      }
     };
   }
 
   function emit(type, payload) {
-    handlers[type].forEach((fn) => fn(payload));
+    handlers[type].forEach((fn) => {
+      try { fn(payload); } catch (err) { console.error("handler error:", err); }
+    });
   }
 
   function on(type, fn) { handlers[type].push(fn); }
