@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
   <title>Общие рейтинги</title>
   <link rel="stylesheet" href="/static/css/style.css">
 </head>
@@ -12,7 +12,10 @@
     <span id="status">подключение…</span>
   </header>
   <main>
-    <button id="add-category" class="add-btn">+ Категория</button>
+    <div class="toolbar">
+      <button id="add-category" class="add-btn">+ Категория</button>
+      <button id="add-root-item" class="add-btn">+ Сущность</button>
+    </div>
     <div id="board"></div>
   </main>
   <script src="/static/js/ws.js"></script>
