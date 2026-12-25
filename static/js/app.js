@@ -1,26 +1,86 @@
 let currentState = { categories: [], items: [] };
 
-// Локальное применение события — дублирует логику storage.apply_event,
-// чтобы не ждать перерисовки с сервера.
+// --- рекурсивные помощники ---
+
+function walkNode(node, fn) {
+  fn(node);
+  (node.subcategories || []).forEach((s) => walkNode(s, fn));
+  (node.items || []).forEach((i) => fn(i));
+}
+
+function walkState(state, fn) {
+  (state.items || []).forEach((i) => fn(i));
+  (state.categories || []).forEach((c) => walkNode(c, fn));
+}
+
+function findAny(id) {
+  let found = null;
+  walkState(currentState, (n) => {
+    if (n.id === id) found = n;
+  });
+  return found;
+}
+
+function findListContaining(id) {
+  // возвращает { list, index } для списка, где лежит элемент id
+  if ((currentState.categories || []).some((x) => x.id === id)) {
+    return { list: currentState.categories, index: currentState.categories.findIndex((x) => x.id === id) };
+  }
+  if ((currentState.items || []).some((x) => x.id === id)) {
+    return { list: currentState.items, index: currentState.items.findIndex((x) => x.id === id) };
+  }
+  let res = null;
+  walkNodeAll(currentState, (node) => {
+    for (const key of ["subcategories", "items"]) {
+      const lst = node[key] || [];
+      const idx = lst.findIndex((x) => x.id === id);
+      if (idx >= 0) {
+        res = { list: lst, index: idx };
+        return;
+      }
+    }
+  });
+  return res;
+}
+
+function walkNodeAll(state, fn) {
+  (state.categories || []).forEach((c) => rec(c));
+  function rec(node) {
+    fn(node);
+    (node.subcategories || []).forEach((s) => rec(s));
+  }
+}
+
+function swapInList(lst, id, dir) {
+  const i = lst.findIndex((x) => x.id === id);
+  if (i < 0) return;
+  const j = dir === "up" ? i - 1 : i + 1;
+  if (j < 0 || j >= lst.length) return;
+  [lst[i], lst[j]] = [lst[j], lst[i]];
+}
+
+function moveLocal(id, dir) {
+  const found = findListContaining(id);
+  if (!found) return;
+  swapInList(found.list, id, dir);
+}
+
+// --- применение события ---
+
 function applyLocal(event) {
   const t = event.type;
-  const cats = currentState.categories || (currentState.categories = []);
+  currentState.categories = currentState.categories || [];
   currentState.items = currentState.items || [];
 
   if (t === "update_item") {
-    const all = [...currentState.items];
-    cats.forEach((c) => {
-      all.push(...(c.items || []));
-      (c.subcategories || []).forEach((s) => all.push(...(s.items || [])));
-    });
-    const it = all.find((i) => i.id === event.item_id);
-    if (it) {
-      if (event.rating != null) it.rating = event.rating;
-      if (event.note != null) it.note = event.note;
+    const node = findAny(event.item_id);
+    if (node) {
+      if (event.rating != null) node.rating = event.rating;
+      if (event.note != null) node.note = event.note;
     }
 
   } else if (t === "add_category") {
-    cats.push({
+    currentState.categories.push({
       id: event.id,
       name: event.name,
       collapsed: false,
@@ -29,141 +89,67 @@ function applyLocal(event) {
     });
 
   } else if (t === "add_subcategory") {
-    const cat = cats.find((c) => c.id === event.parent_id);
-    if (cat) {
-      cat.subcategories = cat.subcategories || [];
-      cat.subcategories.push({
+    const parent = findAny(event.parent_id);
+    if (parent) {
+      parent.subcategories = parent.subcategories || [];
+      parent.subcategories.push({
         id: event.id,
         name: event.name,
         collapsed: false,
+        subcategories: [],
         items: [],
       });
     } else {
-      console.warn("add_subcategory: category not found", event.parent_id);
+      console.warn("add_subcategory: parent not found", event.parent_id);
     }
 
   } else if (t === "add_item") {
-    let lst = null;
+    let lst;
     if (event.parent_id == null) {
       lst = currentState.items;
     } else {
-      outer: for (const c of cats) {
-        if (c.id === event.parent_id) {
-          c.items = c.items || [];
-          lst = c.items;
-          break outer;
-        }
-        for (const s of c.subcategories || []) {
-          if (s.id === event.parent_id) {
-            s.items = s.items || [];
-            lst = s.items;
-            break outer;
-          }
-        }
+      const parent = findAny(event.parent_id);
+      if (!parent) {
+        console.warn("add_item: parent not found", event.parent_id);
+        return;
       }
+      parent.items = parent.items || [];
+      lst = parent.items;
     }
-    if (!lst) {
-      console.warn("add_item: container not found", event.parent_id);
-      return;
-    }
-    lst.push({
-      id: event.id,
-      name: event.name,
-      rating: null,
-      note: "",
-    });
+    lst.push({ id: event.id, name: event.name, rating: null, note: "" });
 
   } else if (t === "rename") {
-    const id = event.target_id;
-    for (const c of cats) {
-      if (c.id === id) { c.name = event.name; return; }
-      for (const s of c.subcategories || []) {
-        if (s.id === id) { s.name = event.name; return; }
-        for (const i of s.items || []) {
-          if (i.id === id) { i.name = event.name; return; }
-        }
-      }
-      for (const i of c.items || []) {
-        if (i.id === id) { i.name = event.name; return; }
-      }
-    }
-    for (const i of currentState.items) {
-      if (i.id === id) { i.name = event.name; return; }
-    }
+    const node = findAny(event.target_id);
+    if (node) node.name = event.name;
 
   } else if (t === "delete") {
     const id = event.target_id;
-    currentState.categories = cats.filter((c) => c.id !== id);
+    currentState.categories = currentState.categories.filter((c) => c.id !== id);
     currentState.items = currentState.items.filter((i) => i.id !== id);
-    currentState.categories.forEach((c) => {
-      c.items = (c.items || []).filter((i) => i.id !== id);
-      c.subcategories = (c.subcategories || []).filter((s) => s.id !== id);
-      c.subcategories.forEach((s) => {
-        s.items = (s.items || []).filter((i) => i.id !== id);
-      });
+    walkNodeAll(currentState, (node) => {
+      node.subcategories = (node.subcategories || []).filter((s) => s.id !== id);
+      node.items = (node.items || []).filter((i) => i.id !== id);
     });
 
   } else if (t === "toggle") {
-    const o = findAny(event.target_id);
-    if (o) o.collapsed = !o.collapsed;
+    const node = findAny(event.target_id);
+    if (node) node.collapsed = !node.collapsed;
 
   } else if (t === "move") {
-    moveLocal(event.target_id, event.direction, event.scope);
+    moveLocal(event.target_id, event.direction);
 
   } else {
     console.warn("unknown event type:", t, event);
   }
 }
 
-function findAny(id) {
-  for (const c of currentState.categories || []) {
-    if (c.id === id) return c;
-    for (const s of c.subcategories || []) {
-      if (s.id === id) return s;
-    }
-  }
-  return null;
-}
-
-function swap(lst, id, dir) {
-  const i = lst.findIndex((x) => x.id === id);
-  if (i < 0) return;
-  const j = dir === "up" ? i - 1 : i + 1;
-  if (j < 0 || j >= lst.length) return;
-  [lst[i], lst[j]] = [lst[j], lst[i]];
-}
-
-function moveLocal(id, dir, scope) {
-  if (scope === "category") {
-    swap(currentState.categories, id, dir);
-  } else if (scope === "subcategory") {
-    for (const c of currentState.categories || []) {
-      if ((c.subcategories || []).some((s) => s.id === id)) {
-        swap(c.subcategories, id, dir);
-        return;
-      }
-    }
-  } else { // item
-    for (const c of currentState.categories || []) {
-      if ((c.items || []).some((i) => i.id === id)) {
-        swap(c.items, id, dir);
-        return;
-      }
-      for (const s of c.subcategories || []) {
-        if ((s.items || []).some((i) => i.id === id)) {
-          swap(s.items, id, dir);
-          return;
-        }
-      }
-    }
-    swap(currentState.items, id, dir);
-  }
-}
+// --- WebSocket ---
 
 WS.on("snapshot", (state) => {
   currentState = state && state.categories
     ? state
     : { categories: [], items: [] };
+  currentState.categories = currentState.categories || [];
   currentState.items = currentState.items || [];
   UI.render(currentState);
 });

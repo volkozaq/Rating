@@ -14,90 +14,84 @@ const UI = (() => {
 
   function render(state) {
     board.innerHTML = "";
-    // корневые сущности (без категории)
+
+    // корневые сущности
     if ((state.items || []).length) {
       const root = el("div", "category");
       const h = el("div", "header");
       h.appendChild(el("span", "title", "Без категории"));
       root.appendChild(h);
       const children = el("div", "children");
-      state.items.forEach((it) => children.appendChild(renderItem(it, null)));
+      state.items.forEach((it) => children.appendChild(renderItem(it)));
       root.appendChild(children);
       board.appendChild(root);
     }
-    (state.categories || []).forEach((cat) => board.appendChild(renderCategory(cat)));
+
+    (state.categories || []).forEach((cat) => {
+      board.appendChild(renderNode(cat, "category"));
+    });
   }
 
-  function renderCategory(cat) {
-    const box = el("div", "category");
-    box.dataset.id = cat.id;
+  // Узел может быть категорией или подкатегорией — рендер одинаковый,
+  // отличается только CSS-класс и набор кнопок (у категории ещё и заголовок).
+  function renderNode(node, kind) {
+    const box = el("div", kind === "category" ? "category" : "subcategory");
+    box.dataset.id = node.id;
 
     const header = el("div", "header");
-    header.appendChild(toggleBtn(cat));
-    header.appendChild(titleEl(cat));
-    header.appendChild(moveBtn("↑", cat.id, "category", "up"));
-    header.appendChild(moveBtn("↓", cat.id, "category", "down"));
-    header.appendChild(delBtn(cat.id));
+    header.appendChild(toggleBtn(node));
+    header.appendChild(titleEl(node));
+    header.appendChild(moveBtn("↑", node.id, kind, "up"));
+    header.appendChild(moveBtn("↓", node.id, kind, "down"));
+    header.appendChild(delBtn(node.id));
     box.appendChild(header);
 
-    if (!cat.collapsed) {
+    if (!node.collapsed) {
       const children = el("div", "children");
 
-      // кнопки: добавить подкатегорию и сущность
+      // Кнопки создания: у любого узла можно создать подкатегорию и сущность
       const addRow = el("div", "toolbar");
       const addSub = el("button", "add-btn", "+ Подкатегория");
       addSub.onclick = () => {
         const name = prompt("Название подкатегории");
         if (!name) return;
-        WS.send({ type: "add_subcategory", id: uid("sub"), parent_id: cat.id, name });
+        WS.send({
+          type: "add_subcategory",
+          id: uid("sub"),
+          parent_id: node.id,
+          name,
+        });
       };
       const addItem = el("button", "add-btn", "+ Сущность");
       addItem.onclick = () => {
         const name = prompt("Название сущности");
         if (!name) return;
-        WS.send({ type: "add_item", id: uid("item"), parent_id: cat.id, name });
+        WS.send({
+          type: "add_item",
+          id: uid("item"),
+          parent_id: node.id,
+          name,
+        });
       };
       addRow.appendChild(addSub);
       addRow.appendChild(addItem);
       children.appendChild(addRow);
 
-      // сущности прямо в категории
-      (cat.items || []).forEach((it) => children.appendChild(renderItem(it, cat.id)));
-      // подкатегории
-      (cat.subcategories || []).forEach((sub) => children.appendChild(renderSubcategory(sub)));
+      // сущности этого узла
+      (node.items || []).forEach((it) => children.appendChild(renderItem(it)));
+
+      // подкатегории этого узла — рекурсивно
+      (node.subcategories || []).forEach((sub) => {
+        children.appendChild(renderNode(sub, "subcategory"));
+      });
+
       box.appendChild(children);
     }
+
     return box;
   }
 
-  function renderSubcategory(sub) {
-    const box = el("div", "subcategory");
-    box.dataset.id = sub.id;
-
-    const header = el("div", "header");
-    header.appendChild(toggleBtn(sub));
-    header.appendChild(titleEl(sub));
-    header.appendChild(moveBtn("↑", sub.id, "subcategory", "up"));
-    header.appendChild(moveBtn("↓", sub.id, "subcategory", "down"));
-    header.appendChild(delBtn(sub.id));
-    box.appendChild(header);
-
-    if (!sub.collapsed) {
-      const children = el("div", "children");
-      const addItem = el("button", "add-btn", "+ Сущность");
-      addItem.onclick = () => {
-        const name = prompt("Название сущности");
-        if (!name) return;
-        WS.send({ type: "add_item", id: uid("item"), parent_id: sub.id, name });
-      };
-      children.appendChild(addItem);
-      (sub.items || []).forEach((it) => children.appendChild(renderItem(it, sub.id)));
-      box.appendChild(children);
-    }
-    return box;
-  }
-
-  function renderItem(item, parentId) {
+  function renderItem(item) {
     const box = el("div", "item");
     box.dataset.id = item.id;
 
@@ -148,8 +142,6 @@ const UI = (() => {
     return b;
   }
 
-  // Название: обычный тап по тексту → редактирование (для мобильных удобнее,
-  // чем long-press, и не конфликтует с кнопками рядом).
   function titleEl(obj) {
     const t = el("span", "title", obj.name);
     makeEditable(t, obj);
